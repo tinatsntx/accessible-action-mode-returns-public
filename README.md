@@ -22,6 +22,8 @@ The normal interface remains usable when WebMCP is unavailable.
 
 Judge-accessible deployment: [Accessible Action Mode — Returns & Exchanges](https://accessible-action-mode-returns.tinatsntx.chatgpt.site/). Open it in the ChatGPT desktop app's built-in browser so ChatGPT can discover its Site Tools. The demo uses fictional order data and keeps all return, exchange, refund, label, and fulfillment effects simulated locally.
 
+Public 2:48 explainer and working demo: [Safer WebMCP Returns & Exchanges — Human Approval Demo](https://www.youtube.com/watch?v=SdPH6nQEkvc).
+
 ## Shopify proof status — 2026-08-30
 
 The connector is now authorized to **AAM Returns Test** (`aam-returns-test.myshopify.com`), a Basic Shopify development store with `shop.plan.partnerDevelopment = true`. The fictional `AAM-2048` order is `test:true`, paid, fulfilled, and contains exactly three fictional items. Read-only `returnableFulfillments` and `returnCalculate` evidence produced the jacket `$74.00` refund, the size-9 shoe exchange at `$0.00`, and the coffee-maker keep outcome. This reaches Shopify Levels 1–2.
