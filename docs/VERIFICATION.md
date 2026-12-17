@@ -37,3 +37,11 @@ The application reads order and option data, stages a `$74.00` jacket refund, a 
 ## Data and privacy
 
 The repository contains no runtime credentials, access tokens, real customer records, addresses, phone numbers, payment-card data, or production merchant effects. Test credentials and identities use explicit fictional placeholders. Private hosting metadata and local environment files are intentionally excluded.
+
+## 2026-12-17 security patch verification
+
+Local synthetic tests ran in an isolated Linux checkout with Node.js 24.24.0 and npm 11.21.3. The clean install, type check, lint, production build and all 111 unit and integration tests passed. Both the full and production-only npm audits reported zero known vulnerabilities. Both Geist font files and their license were present in the local build.
+
+Both Playwright journeys passed with Chromium 158. The runner used a loopback-only network interface description because adapter enumeration was unavailable. The WebMCP test used the repository's registration shim and checked the displayed deadline, $74 refund, approval requirement and duplicate rejection. The fallback journey covered keyboard use, narrow-screen reflow, reduced motion and axe. Additional integration tests covered expiry, explicit reset, legacy orders and inconsistent item deadlines.
+
+This run did not cover a live merchant, a deployed site, the ChatGPT in-app browser, manual screen-reader testing, manual 200% zoom or GitHub-hosted CI.

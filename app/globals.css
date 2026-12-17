@@ -1,6 +1,24 @@
 @import 'tailwindcss';
 
+@font-face {
+  font-family: 'Geist';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url('@fontsource-variable/geist/files/geist-latin-wght-normal.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'Geist Mono';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url('@fontsource-variable/geist-mono/files/geist-mono-latin-wght-normal.woff2') format('woff2');
+}
+
 :root {
+  --font-geist-sans: 'Geist';
+  --font-geist-mono: 'Geist Mono';
   --ink: #16253a;
   --muted: #526276;
   --navy: #173b62;

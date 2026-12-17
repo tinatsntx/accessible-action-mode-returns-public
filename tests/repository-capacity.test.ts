@@ -300,11 +300,12 @@ describe('repository capacity controls', () => {
       toolName: 'apply_approved_resolution',
     });
     const oversized = await testState.db!
-      .prepare(`SELECT resource_id FROM resolution_audit_events
+      .prepare(`SELECT resource_id, sequence FROM resolution_audit_events
         WHERE workspace_id = ? ORDER BY sequence DESC LIMIT 1`)
       .bind(workspaceId)
-      .first<{ resource_id: string | null }>();
-    expect(oversized?.resource_id).toBeNull();
+      .first<{ resource_id: string | null; sequence: number }>();
+    if (!oversized) throw new Error('Missing rejection audit');
+    expect(oversized.resource_id).toBeNull();
     expect(JSON.stringify(oversized)).not.toContain('secret-control-value');
 
     await testState.db!.batch(Array.from({ length: 100 }, (_, index) => testState.db!.prepare(`INSERT INTO resolution_audit_events
@@ -314,7 +315,7 @@ describe('repository capacity controls', () => {
       .bind(
         workspaceId,
         `capacity-audit-${index}`,
-        index + 2,
+        oversized.sequence + index + 1,
         `PLAN-${index}`,
         actor.id,
         new Date(BASE_TIME.getTime() + (index + 1) * 1_000).toISOString(),
