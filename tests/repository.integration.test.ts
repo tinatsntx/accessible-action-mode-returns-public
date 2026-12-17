@@ -93,6 +93,62 @@ describe('D1 returns workflow integration', () => {
     expect(betaWorkspace.viewer.displayName).toBe('Local synthetic shopper');
   });
 
+  it('expires synthetic returns on the original deadline and only renews on explicit reset', async () => {
+    const actor = principal('fixed-return-window');
+    const now = new Date('2027-01-01T00:00:00.000Z');
+    const deadline = new Date('2027-01-31T00:00:00.000Z');
+    const seeded = await repository.getWorkspace(actor, { now });
+    expect(seeded.order.items.every((item) => item.returnDeadline === deadline.toISOString())).toBe(true);
+    const before = await repository.getWorkspace(actor, { now: new Date(deadline.getTime() - 1) });
+    expect(before.options.optionsByItem[0].eligible).toBe(true);
+    const expired = await repository.getWorkspace(actor, { now: deadline });
+    expect(expired.options.optionsByItem[0].eligible).toBe(false);
+    const reset = await repository.resetDemoWorkspace(actor, { idempotencyKey: 'reset:expired:demo' }, { now: deadline });
+    expect(reset.workspace.options.optionsByItem[0].eligible).toBe(true);
+  });
+
+  it('caps plan expiry at the return deadline for both approval and apply', async () => {
+    const actor = principal('deadline-guard');
+    const seeded = await repository.getWorkspace(actor, { now: baseTime });
+    const deadline = new Date(seeded.order.items[0].returnDeadline);
+    const nearDeadline = new Date(deadline.getTime() - 2_000);
+    const pending = await stage(actor, nearDeadline);
+    const reviewed = await stage(actor, nearDeadline);
+    expect(pending.plan.expiresAt).toBe(deadline.toISOString());
+    expect(reviewed.plan.expiresAt).toBe(deadline.toISOString());
+
+    await approve(actor, reviewed.plan.planId, new Date(deadline.getTime() - 1));
+    await expect(approve(actor, pending.plan.planId, deadline)).rejects.toMatchObject({
+      code: 'PLAN_EXPIRED', status: 409,
+    });
+    await expect(repository.applyApprovedResolution(actor, {
+      planId: reviewed.plan.planId,
+      expectedPlanVersion: 1,
+      idempotencyKey: 'apply:exact:deadline',
+    }, { now: deadline })).rejects.toMatchObject({ code: 'PLAN_EXPIRED', status: 409 });
+    const after = await repository.getWorkspace(actor, { now: deadline });
+    expect(after.order.existingReturns).toEqual([]);
+    expect(after.order.orderVersion).toBe('order-v1');
+  });
+
+  it('keeps legacy demos expired and rejects changes to the stored deadline', async () => {
+    const actor = principal('legacy-return-window');
+    const now = new Date('2027-01-01T00:00:00.000Z');
+    await repository.getWorkspace(actor, { now });
+    const db = testState.db!;
+    const deadline = '2026-09-30T23:59:59.000Z';
+    await db.batch([
+      db.prepare('UPDATE order_items SET return_deadline = ? WHERE workspace_id = ?').bind(deadline, actor.id),
+      db.prepare("UPDATE return_policies SET rules_json = json_set(rules_json, '$.returnDeadline', ?) WHERE workspace_id = ?")
+        .bind(deadline, actor.id),
+    ]);
+    const expired = await repository.getWorkspace(actor, { now });
+    expect(expired.options.optionsByItem.every((item) => !item.eligible)).toBe(true);
+    await db.prepare('UPDATE order_items SET return_deadline = ? WHERE workspace_id = ? AND item_id = ?')
+      .bind('2027-08-01T00:00:00.000Z', actor.id, ITEM_IDS.jacket).run();
+    await expect(repository.getWorkspace(actor, { now })).rejects.toMatchObject({ code: 'POLICY_CHANGED' });
+  });
+
   it('keeps plan identifiers and reads inside the authenticated workspace', async () => {
     const alpha = principal('isolation-alpha');
     const beta = principal('isolation-beta');

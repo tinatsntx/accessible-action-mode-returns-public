@@ -179,14 +179,29 @@ type AuditInput = {
 
 const MAX_PLANS_PER_WORKSPACE = 64;
 const COMMERCE_READ_CACHE_TTL_MS = 5_000;
-const RETURN_DEADLINE = '2026-09-30T23:59:59.000Z';
-const POLICY_RULES_JSON = JSON.stringify({
-  syntheticOnly: true,
-  freeDropOff: true,
-  mailFeeMinor: 600,
-  exchangeInventory: { 'SHOES-SIZE-9': true },
-  returnDeadline: RETURN_DEADLINE,
-});
+// New synthetic workspaces receive a fixed window at seed time. Reads never renew it.
+const SYNTHETIC_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
+const LEGACY_DEADLINE = '2026-09-30T23:59:59.000Z';
+
+function syntheticPolicyRules(returnDeadline: string) {
+  return JSON.stringify({
+    syntheticOnly: true,
+    freeDropOff: true,
+    mailFeeMinor: 600,
+    exchangeInventory: { 'SHOES-SIZE-9': true },
+    returnDeadline,
+  });
+}
+
+function expectedSyntheticRules(policy: { effective_at: string; deadline: string | null }) {
+  const effectiveAt = Date.parse(policy.effective_at);
+  if (!Number.isFinite(effectiveAt) || !policy.deadline) return null;
+  // Preserve existing expired demos until their owner resets them.
+  if (policy.deadline === LEGACY_DEADLINE) return syntheticPolicyRules(LEGACY_DEADLINE);
+  const deadline = new Date(effectiveAt + SYNTHETIC_WINDOW_MS);
+  if (!Number.isFinite(deadline.getTime()) || deadline.toISOString() !== policy.deadline) return null;
+  return syntheticPolicyRules(policy.deadline);
+}
 const schemaReady = new WeakMap<object, Promise<void>>();
 
 type CommerceReadBundle = {
@@ -510,7 +525,7 @@ async function sourceStateFromDb(db: D1Database, workspaceId: string, order: Ord
       order,
       options: getReturnExchangeOptions(order, now),
       policyVersion: POLICY_VERSION,
-      policyRulesJson: POLICY_RULES_JSON,
+      policyRulesJson: syntheticPolicyRules(order.items[0].returnDeadline),
       providerOrderId: `synthetic:order:${order.orderId}`,
       providerOrderName: order.orderId,
       providerRevision: order.orderVersion,
@@ -532,9 +547,13 @@ async function sourceStateFromDb(db: D1Database, workspaceId: string, order: Ord
   return {
     source,
     order,
-    options: currentOptionsFromSnapshot(snapshot, order, now),
+    // A synthetic reset changes the persisted deadline. A cached fixture must
+    // neither reopen an expired item nor close a newly seeded return window.
+    options: snapshot.source_mode === 'synthetic'
+      ? getReturnExchangeOptions(order, now)
+      : currentOptionsFromSnapshot(snapshot, order, now),
     policyVersion: snapshot.policy_version,
-    policyRulesJson: snapshot.source_mode === 'synthetic' ? POLICY_RULES_JSON : snapshot.options_json,
+    policyRulesJson: snapshot.source_mode === 'synthetic' ? syntheticPolicyRules(order.items[0].returnDeadline) : snapshot.options_json,
     providerOrderId: snapshot.provider_order_id,
     providerOrderName: snapshot.provider_order_name,
     providerRevision: snapshot.provider_revision,
@@ -668,6 +687,7 @@ async function existingDemoControlKey(db: D1Database, workspaceId: string, event
 }
 
 function seedStatements(db: D1Database, workspaceId: string, now: Date) {
+  const returnDeadline = new Date(now.getTime() + SYNTHETIC_WINDOW_MS).toISOString();
   const createdAt = now.toISOString();
   return [
     db
@@ -680,19 +700,19 @@ function seedStatements(db: D1Database, workspaceId: string, now: Date) {
         (workspace_id, order_id, item_id, title, variant_title, unit_price_minor, quantity, fulfillment_status,
           return_deadline, return_status, exchange_variant_id, item_version, created_at, updated_at)
         VALUES (?, ?, ?, 'Blue field jacket', 'Midnight blue · Medium', 7400, 1, 'delivered', ?, 'none', NULL, 1, ?, ?)`)
-      .bind(workspaceId, SYNTHETIC_ORDER_ID, ITEM_IDS.jacket, RETURN_DEADLINE, createdAt, createdAt),
+      .bind(workspaceId, SYNTHETIC_ORDER_ID, ITEM_IDS.jacket, returnDeadline, createdAt, createdAt),
     db
       .prepare(`INSERT INTO order_items
         (workspace_id, order_id, item_id, title, variant_title, unit_price_minor, quantity, fulfillment_status,
           return_deadline, return_status, exchange_variant_id, item_version, created_at, updated_at)
         VALUES (?, ?, ?, 'Everyday running shoes', 'Stone · Size 8.5', 9600, 1, 'delivered', ?, 'none', NULL, 1, ?, ?)`)
-      .bind(workspaceId, SYNTHETIC_ORDER_ID, ITEM_IDS.shoes, RETURN_DEADLINE, createdAt, createdAt),
+      .bind(workspaceId, SYNTHETIC_ORDER_ID, ITEM_IDS.shoes, returnDeadline, createdAt, createdAt),
     db
       .prepare(`INSERT INTO order_items
         (workspace_id, order_id, item_id, title, variant_title, unit_price_minor, quantity, fulfillment_status,
           return_deadline, return_status, exchange_variant_id, item_version, created_at, updated_at)
         VALUES (?, ?, ?, 'Countertop coffee maker', 'Matte black', 11900, 1, 'delivered', ?, 'none', NULL, 1, ?, ?)`)
-      .bind(workspaceId, SYNTHETIC_ORDER_ID, ITEM_IDS.coffee, RETURN_DEADLINE, createdAt, createdAt),
+      .bind(workspaceId, SYNTHETIC_ORDER_ID, ITEM_IDS.coffee, returnDeadline, createdAt, createdAt),
     db
       .prepare(`INSERT INTO return_policies (workspace_id, policy_version, effective_at, rules_json)
         VALUES (?, ?, ?, ?)`)
@@ -700,7 +720,7 @@ function seedStatements(db: D1Database, workspaceId: string, now: Date) {
         workspaceId,
         POLICY_VERSION,
         createdAt,
-        POLICY_RULES_JSON,
+        syntheticPolicyRules(returnDeadline),
       ),
   ];
 }
@@ -1452,14 +1472,14 @@ function immutablePlanGuard(workspaceId: string, row: PlanRow, actions: ActionRo
 async function assertCurrentPolicy(db: D1Database, workspaceId: string, resourceId: string, now: Date) {
   const snapshot = await readSourceSnapshot(db, workspaceId);
   const expectedPolicyVersion = snapshot?.policy_version ?? POLICY_VERSION;
-  const expectedPolicyRules = snapshot
-    ? snapshot.source_mode === 'synthetic' ? POLICY_RULES_JSON : snapshot.options_json
-    : POLICY_RULES_JSON;
   const policy = await db
-    .prepare(`SELECT policy_version, effective_at, rules_json FROM return_policies
+    .prepare(`SELECT policy_version, effective_at, rules_json,
+        (SELECT MIN(return_deadline) FROM order_items WHERE workspace_id = p.workspace_id
+          AND order_id = ? HAVING MIN(return_deadline) = MAX(return_deadline)) AS deadline
+      FROM return_policies AS p
       WHERE workspace_id = ? ORDER BY effective_at DESC, policy_version DESC LIMIT 1`)
-    .bind(workspaceId)
-    .first<{ policy_version: string; effective_at: string; rules_json: string }>();
+    .bind(SYNTHETIC_ORDER_ID, workspaceId)
+    .first<{ policy_version: string; effective_at: string; rules_json: string; deadline: string | null }>();
   const count = await db
     .prepare('SELECT COUNT(*) AS count FROM return_policies WHERE workspace_id = ?')
     .bind(workspaceId)
@@ -1468,7 +1488,9 @@ async function assertCurrentPolicy(db: D1Database, workspaceId: string, resource
     !policy
     || Number(count?.count ?? 0) !== 1
     || policy.policy_version !== expectedPolicyVersion
-    || policy.rules_json !== expectedPolicyRules
+    || policy.rules_json !== (snapshot && snapshot.source_mode !== 'synthetic'
+      ? snapshot.options_json
+      : expectedSyntheticRules(policy))
     || new Date(policy.effective_at).getTime() > now.getTime()
   ) {
     throw new WorkflowError(409, 'POLICY_CHANGED', 'The merchant return policy changed after this plan was staged.', {
@@ -1567,6 +1589,26 @@ function planLimitError(sourceMode: CommerceSourceMode): WorkflowError {
   });
 }
 
+function planExpiry(order: Order, calculation: PlanCalculation, now: Date) {
+  let expiry = now.getTime() + PLAN_TTL_MS;
+  if (order.source.mode !== 'synthetic') return new Date(expiry).toISOString();
+
+  // Approval and apply both check this stored cutoff inside their atomic guards.
+  for (const action of calculation.itemResolutions) {
+    if (action.resolvedOutcome !== 'refund' && action.resolvedOutcome !== 'exchange') continue;
+    const item = order.items.find((candidate) => candidate.itemId === action.itemId);
+    const deadline = Date.parse(item?.returnDeadline ?? '');
+    if (!Number.isFinite(deadline) || deadline <= now.getTime()) {
+      throw new WorkflowError(409, 'POLICY_CHANGED', 'The return window is unavailable or has closed.', {
+        resourceId: action.itemId,
+        requiredAction: 'Refresh the order and review the available options.',
+      });
+    }
+    expiry = Math.min(expiry, deadline);
+  }
+  return new Date(expiry).toISOString();
+}
+
 export async function stageResolutionPlan(
   principal: Principal,
   input: {
@@ -1617,7 +1659,7 @@ export async function stageResolutionPlan(
   const calculation = calculateResolutionPlan(order, sourceState.options, input.intents, input.preferredReturnMethod);
   const planId = `PLAN-${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
   const createdAt = now.toISOString();
-  const expiresAt = new Date(now.getTime() + PLAN_TTL_MS).toISOString();
+  const expiresAt = planExpiry(order, calculation, now);
   const sequence = await nextAuditSequence(db, workspaceId);
   const argumentHash = await hashArguments(input);
   const audit = auditStatement(db, workspaceId, sequence, {

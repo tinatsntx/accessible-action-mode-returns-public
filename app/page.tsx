@@ -442,7 +442,7 @@ export default function Home() {
     <>
       <a className="skip-link" href="#main-content">Skip to your return</a>
       <header className="site-header">
-        <a className="brand" href="#main-content" aria-label="Morrow and Pine order returns">
+        <a className="brand" href="#main-content">
           <span className="brand-mark" aria-hidden="true">M·P</span>
           <span><strong>Morrow &amp; Pine</strong><small>Accessible Action Mode</small></span>
         </a>

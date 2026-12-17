@@ -50,7 +50,7 @@ There is deliberately no approval, rejection, reset, or stale-state tool. Approv
 
 ## Local development
 
-Requirements: Node.js 22.13 or newer and npm.
+Requirements: Node.js 22.19+ on the 22.x line or Node.js 24+ and npm.
 
 ```bash
 npm ci

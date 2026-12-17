@@ -167,7 +167,12 @@ test('registers exactly five tools and synchronizes the guarded hero workflow', 
   await expect(page.getByRole('heading', { name: 'Exact before-and-after review' })).toBeVisible();
   await expect(page.getByText('Before: Delivered · no return started').first()).toBeVisible();
   await expect(page.getByText('After: Refund $74.00 pending after drop-off')).toBeVisible();
-  await expect(page.getByText(/Deadline Sep 30/).first()).toBeVisible();
+  const { deadline } = (options as { output: { optionsByItem: { deadline: string }[] } }).output.optionsByItem[0];
+  expect(Date.parse(deadline)).toBeGreaterThan(Date.now());
+  const deadlineText = await page.evaluate((iso) => new Intl.DateTimeFormat('en-US', {
+    month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
+  }).format(new Date(iso)), deadline);
+  await expect(page.getByText(`Deadline ${deadlineText}`).first()).toBeVisible();
 
   const beforeApproval = await invokeTool(page, 'apply_approved_resolution', {
     planId,
@@ -175,7 +180,7 @@ test('registers exactly five tools and synchronizes the guarded hero workflow', 
     idempotencyKey: 'e2e:apply:before-approval',
   });
   expect(beforeApproval).toMatchObject({ ok: false, error: { code: 'APPROVAL_REQUIRED' } });
-  await expect(page.getByRole('alert')).toContainText('APPROVAL_REQUIRED');
+  await expect(page.getByRole('main').getByRole('alert')).toContainText('APPROVAL_REQUIRED');
 
   await page.getByRole('button', { name: 'Approve exact plan' }).click();
   await expect(page.getByText('Approved · not applied', { exact: true })).toBeVisible();
@@ -209,7 +214,7 @@ test('registers exactly five tools and synchronizes the guarded hero workflow', 
     idempotencyKey: 'e2e:apply:second-attempt',
   });
   expect(duplicate).toMatchObject({ ok: false, error: { code: 'DUPLICATE_EXECUTION' } });
-  await expect(page.getByRole('alert')).toContainText('DUPLICATE_EXECUTION');
+  await expect(page.getByRole('main').getByRole('alert')).toContainText('DUPLICATE_EXECUTION');
   await expect(page.getByText('ITEM-JACKET · item-v2')).toBeVisible();
   await expect(page.getByText('ITEM-SHOES · item-v2')).toBeVisible();
 });
